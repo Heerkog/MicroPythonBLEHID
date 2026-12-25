@@ -154,7 +154,7 @@ class Advertiser:
         for u in self.decode_field(payload, _ADV_TYPE_UUID16_COMPLETE):
             services.append(bluetooth.UUID(struct.unpack("<h", u)[0]))
         for u in self.decode_field(payload, _ADV_TYPE_UUID32_COMPLETE):
-            services.append(bluetooth.UUID(struct.unpack("<d", u)[0]))
+            services.append(bluetooth.UUID(u))
         for u in self.decode_field(payload, _ADV_TYPE_UUID128_COMPLETE):
             services.append(bluetooth.UUID(u))
         return services
@@ -405,7 +405,7 @@ class HumanInterfaceDevice(object):
 
         # Simplify packing strings into byte arrays.
         def string_pack(in_str, nr_bytes):
-            return struct.pack(str(nr_bytes)+"s", in_str.encode('UTF-8'))
+            return struct.pack(str(nr_bytes)+"s", in_str.encode())
 
         print("Saving device information service characteristics")
         self.characteristics[h_mod] = ("Model number", string_pack(self.model_number, 24))
