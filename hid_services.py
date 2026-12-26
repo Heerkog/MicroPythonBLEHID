@@ -648,7 +648,14 @@ class Joystick(HumanInterfaceDevice):
                 raise ValueError("Unsupported axis: " + axis)
 
         self.axes = axes                                                                                                 # The exposed axes, in HID report order.
-        self.axis_values = [0] * len(self.axes)                                                                          # Current values of the exposed axes.
+
+        # Define the initial joystick state. Axes not exposed in the HID report are simply not packed into the report.
+        self.x  = 0 # Primary left/right - roll
+        self.y  = 0 # Primary forward/back - pitch
+        self.z  = 0 # Throttle
+        self.rx = 0 # Secondary left/right - yaw
+        self.ry = 0 # Secondary forward/back
+        self.rz = 0 # Yaw/Rudder
 
         self.HIDS = (                                                                                                   # HID service description: describes the service and how we communicate.
             UUID(0x1812),                                                                                               # 0x1812 = Human Interface Device.
@@ -723,7 +730,7 @@ class Joystick(HumanInterfaceDevice):
         (h_info, h_hid, h_ctrl, self.h_rep, h_d1, h_proto) = handles[3]                                                 # Get the handles for the HIDS characteristics. These correspond directly to self.HIDS. Position 3 because of the order of self.services.
 
         b = self.button1 + self.button2 * 2 + self.button3 * 4 + self.button4 * 8 + self.button5 * 16 + self.button6 * 32 + self.button7 * 64 + self.button8 * 128
-        state = struct.pack("b" * len(self.axes) + "B", *self.axis_values, b)                                           # Pack the initial joystick state as described by the input report.
+        state = struct.pack("b" * len(self.axes) + "B", *[getattr(self, axis) for axis in self.axes], b)                # Pack the initial joystick state as described by the input report.
 
         print("Saving HID service characteristics")
         # Save service characteristics
@@ -738,19 +745,20 @@ class Joystick(HumanInterfaceDevice):
     def notify_hid_report(self):
         if self.is_connected():
             b = self.button1 + self.button2 * 2 + self.button3 * 4 + self.button4 * 8 + self.button5 * 16 + self.button6 * 32 + self.button7 * 64 + self.button8 * 128
-            state = struct.pack("b" * len(self.axes) + "B", *self.axis_values, b)                                       # Pack the joystick state as described by the input report.
+            state = struct.pack("b" * len(self.axes) + "B", *[getattr(self, axis) for axis in self.axes], b)            # Pack the joystick state as described by the input report.
             self.characteristics[self.h_rep] = ("HID report", state)
             self._ble.gatts_notify(self.conn_handle, self.h_rep, state)                                                 # Notify client by writing to the report handle.
             print("Notify with report: ", struct.unpack("b" * len(self.axes) + "B", state))
 
     # Set the joystick axes values.
-    # Axes not exposed in the HID report (i.e. not passed to __init__) are ignored. Values are clamped to -127..127.
-    def set_axes(self, x=0, y=0, z=0, rz=0):
-        values = {"x": x, "y": y, "z": z, "rz": rz}
-        for i in range(len(self.axes)):
-            axis = self.axes[i]
-            if axis in values:
-                self.axis_values[i] = min(max(values[axis], -127), 127)
+    # Axes not exposed in the HID report (i.e. not passed to __init__) are stored but not sent to the client. Values are clamped to -127..127.
+    def set_axes(self, x=0, y=0, z=0, rx=0, ry=0, rz=0):
+        self.x  = min(max(x, -127), 127)
+        self.y  = min(max(y, -127), 127)
+        self.z  = min(max(z, -127), 127)
+        self.rx = min(max(rx, -127), 127)
+        self.ry = min(max(ry, -127), 127)
+        self.rz = min(max(rz, -127), 127)
 
     # Set the joystick button values.
     def set_buttons(self, b1=0, b2=0, b3=0, b4=0, b5=0, b6=0, b7=0, b8=0):

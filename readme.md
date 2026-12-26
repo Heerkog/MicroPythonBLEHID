@@ -178,7 +178,7 @@ The library consists of five classes with the following functions:
   * `start()` (Starts the HID service using joystick characteristics. Calls `HumanInterfaceDevice.start()`)
   * `write_service_characteristics(handles)` (Writes the joystick HID service characteristics. Calls `HumanInterfaceDevice.write_service_characteristics(handles)`)
   * `notify_hid_report()` (Notifies the client of the internal HID joystick status)
-  * `set_axes(x, y, z, rz)` (Sets the joystick axes internally. Values are clamped to -127..127. Axes not exposed in the HID report are ignored)
+  * `set_axes(x, y, z, rx, ry, rz)` (Sets the joystick axes internally. Values are clamped to -127..127. Axes not exposed in the HID report are ignored)
   * `set_buttons(b1, b2, b3, b4, b5, b6, b7, b8)` (Sets the joystick buttons internally)
 
 * `Mouse` (Subclass of `HumanInterfaceDevice`, implements mouse service)
