@@ -625,9 +625,30 @@ class HumanInterfaceDevice(object):
 
 # Class that represents the Joystick service.
 class Joystick(HumanInterfaceDevice):
-    def __init__(self, name="Bluetooth Joystick"):
+    # HID usage codes (Generic Desktop) for the supported axes.
+    AXIS_USAGE = {
+        "x": 0x30,
+        "y": 0x31,
+        "z": 0x32,
+        "rx": 0x33,
+        "ry": 0x34,
+        "rz": 0x35,
+    }
+
+    # `axes` is a tuple of axes to expose in the HID report, in the order they should appear in the report.
+    # Each element must be one of the keys of `AXIS_USAGE`, e.g. `("x", "y")` or `("x", "y", "z", "rz")`.
+    # Defaults to `("x", "y")` for a standard 2-axis joystick. Flight simulators typically map
+    # `z` to throttle and `rz` to rudder.
+    def __init__(self, name="Bluetooth Joystick", axes=("x", "y")):
         super(Joystick, self).__init__(name)                                                                            # Set up the general HID services in super.
         self.device_appearance = 963                                                                                    # Overwrite the device appearance ID, 963 = joystick.
+
+        for axis in axes:
+            if axis not in self.AXIS_USAGE:
+                raise ValueError("Unsupported axis: " + axis)
+
+        self.axes = axes                                                                                                 # The exposed axes, in HID report order.
+        self.axis_values = [0] * len(self.axes)                                                                          # Current values of the exposed axes.
 
         self.HIDS = (                                                                                                   # HID service description: describes the service and how we communicate.
             UUID(0x1812),                                                                                               # 0x1812 = Human Interface Device.
@@ -648,15 +669,16 @@ class Joystick(HumanInterfaceDevice):
             0x09, 0x04,                                                                                                 # USAGE (Joystick)
             0xa1, 0x01,                                                                                                 # COLLECTION (Application)
             0x85, 0x01,                                                                                                 #   REPORT_ID (1)
-            0xa1, 0x00,                                                                                                 #   COLLECTION (Physical)
-            0x09, 0x30,                                                                                                 #     USAGE (X)
-            0x09, 0x31,                                                                                                 #     USAGE (Y)
-            0x09, 0x32,                                                                                                 #     USAGE (Z)
-            0x09, 0x35,                                                                                                 #     USAGE (Rz)
+            0xa1, 0x00                                                                                                  #   COLLECTION (Physical)
+        ]
+        for axis in self.axes:                                                                                          # One USAGE byte pair per exposed axis.
+            self.HID_INPUT_REPORT.append(0x09)                                                                          # USAGE
+            self.HID_INPUT_REPORT.append(self.AXIS_USAGE[axis])
+        self.HID_INPUT_REPORT.extend([
             0x15, 0x81,                                                                                                 #     LOGICAL_MINIMUM (-127)
             0x25, 0x7f,                                                                                                 #     LOGICAL_MAXIMUM (127)
             0x75, 0x08,                                                                                                 #     REPORT_SIZE (8)
-            0x95, 0x04,                                                                                                 #     REPORT_COUNT (4)
+            0x95, len(self.axes),                                                                                       #     REPORT_COUNT (number of axes)
             0x81, 0x02,                                                                                                 #     INPUT (Data,Var,Abs)
             0x05, 0x09,                                                                                                 #     USAGE_PAGE (Button)
             0x29, 0x08,                                                                                                 #     USAGE_MAXIMUM (Button 8)
@@ -668,15 +690,10 @@ class Joystick(HumanInterfaceDevice):
             0x81, 0x02,                                                                                                 #     Input (Data, Variable, Absolute)
             0xc0,                                                                                                       #   END_COLLECTION
             0xc0                                                                                                        # END_COLLECTION
-        ]
+        ])
         # fmt: on
 
-        # Define the initial joystick state.
-        self.x  = 0 # Primary left/right - roll
-        self.y  = 0 # Primary forward/back - pitch
-        self.z  = 0 # Throttle
-        self.rz = 0 # Yaw/Rudder
-
+        # Define the initial button state.
         self.button1 = 0
         self.button2 = 0
         self.button3 = 0
@@ -706,7 +723,7 @@ class Joystick(HumanInterfaceDevice):
         (h_info, h_hid, h_ctrl, self.h_rep, h_d1, h_proto) = handles[3]                                                 # Get the handles for the HIDS characteristics. These correspond directly to self.HIDS. Position 3 because of the order of self.services.
 
         b = self.button1 + self.button2 * 2 + self.button3 * 4 + self.button4 * 8 + self.button5 * 16 + self.button6 * 32 + self.button7 * 64 + self.button8 * 128
-        state = struct.pack("bbbbB", self.x, self.y, self.z, self.rz, b)                                                # Pack the initial joystick state as described by the input report.
+        state = struct.pack("b" * len(self.axes) + "B", *self.axis_values, b)                                           # Pack the initial joystick state as described by the input report.
 
         print("Saving HID service characteristics")
         # Save service characteristics
@@ -721,18 +738,19 @@ class Joystick(HumanInterfaceDevice):
     def notify_hid_report(self):
         if self.is_connected():
             b = self.button1 + self.button2 * 2 + self.button3 * 4 + self.button4 * 8 + self.button5 * 16 + self.button6 * 32 + self.button7 * 64 + self.button8 * 128
-            state = struct.pack("bbbbB", self.x, self.y, self.z, self.rz, b)                                            # Pack the joystick state as described by the input report.
+            state = struct.pack("b" * len(self.axes) + "B", *self.axis_values, b)                                       # Pack the joystick state as described by the input report.
             self.characteristics[self.h_rep] = ("HID report", state)
             self._ble.gatts_notify(self.conn_handle, self.h_rep, state)                                                 # Notify client by writing to the report handle.
-            print("Notify with report: ", struct.unpack("bbbbB", state))
+            print("Notify with report: ", struct.unpack("b" * len(self.axes) + "B", state))
 
     # Set the joystick axes values.
+    # Axes not exposed in the HID report (i.e. not passed to __init__) are ignored. Values are clamped to -127..127.
     def set_axes(self, x=0, y=0, z=0, rz=0):
-        
-        self.x  = min(max( x, -127), 127)
-        self.y  = min(max( y, -127), 127)
-        self.z  = min(max( z, -127), 127)
-        self.rz = min(max(rz, -127), 127)
+        values = {"x": x, "y": y, "z": z, "rz": rz}
+        for i in range(len(self.axes)):
+            axis = self.axes[i]
+            if axis in values:
+                self.axis_values[i] = min(max(values[axis], -127), 127)
 
     # Set the joystick button values.
     def set_buttons(self, b1=0, b2=0, b3=0, b4=0, b5=0, b6=0, b7=0, b8=0):
