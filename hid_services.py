@@ -160,24 +160,28 @@ class Advertiser:
         return services
 
     # Init as generic HID device (960 = generic HID appearance value).
-    def __init__(self, ble, services=[UUID(0x1812)], appearance=const(960), name="Generic HID Device"):
+    def __init__(self, ble, services=[UUID(0x1812)], appearance=const(960), name="Generic HID Device", debug=False):
         self._ble = ble
         self._payload = self.advertising_payload(name=name, services=services, appearance=appearance)
+        self.debug = debug
 
         self.advertising = False
-        print("Advertiser created: ", self.decode_name(self._payload), " with services: ", self.decode_services(self._payload))
+        if self.debug:
+            print("Advertiser created: ", self.decode_name(self._payload), " with services: ", self.decode_services(self._payload))
 
     # Start advertising at 100000 interval.
     def start_advertising(self):
         if not self.advertising:
             self._ble.gap_advertise(100000, adv_data=self._payload)
-            print("Started advertising")
+            if self.debug:
+                print("Started advertising")
 
     # Stop advertising by setting interval of 0.
     def stop_advertising(self):
         if self.advertising:
             self._ble.gap_advertise(0, adv_data=self._payload)
-            print("Stopped advertising")
+            if self.debug:
+                print("Stopped advertising")
 
 # Class that represents a general HID device services.
 class HumanInterfaceDevice(object):
@@ -187,7 +191,7 @@ class HumanInterfaceDevice(object):
     DEVICE_ADVERTISING = const(2)
     DEVICE_CONNECTED = const(3)
 
-    def __init__(self, device_name="Generic HID Device"):
+    def __init__(self, device_name="Generic HID Device", debug=False):
         self._ble = bluetooth.BLE()                                                                                     # The BLE.
         self.adv = None                                                                                                 # The advertiser.
         self.device_state = HumanInterfaceDevice.DEVICE_STOPPED                                                         # The initial device state.
@@ -197,6 +201,7 @@ class HumanInterfaceDevice(object):
         self.io_capability = _IO_CAPABILITY_NO_INPUT_OUTPUT                                                             # The IO capability of the device. This is used to allow for different ways of identification during pairing.
         self.bond = True                                                                                                # Do we wish to bond with connecting clients? Normally True. Not supported by older Micropython versions.
         self.le_secure = True                                                                                           # Do we wish to use a secure connection? Normally True. Not supported by older Micropython versions.
+        self.debug = debug                                                                                              # Whether to print debug/log messages.
 
         self.encrypted = False                                                                                          # Is our connection encrypted?
         self.authenticated = False                                                                                      # Is the connected client authenticated?
@@ -269,14 +274,16 @@ class HumanInterfaceDevice(object):
 
         self.characteristics = {}                                                                                       # List which maps handles to (description, value) tuple.
 
-        print("Server created")
+        if self.debug:
+            print("Server created")
 
     # Interrupt request callback function.
     def ble_irq(self, event, data):
         if event == _IRQ_CENTRAL_CONNECT:                                                                               # Central connected.
             self.conn_handle, _, _ = data                                                                               # Save the handle. HIDS specification only allow one central to be connected.
             self.set_state(HumanInterfaceDevice.DEVICE_CONNECTED)                                                       # Set the device state to connected.
-            print("Central connected:", self.conn_handle)
+            if self.debug:
+                print("Central connected:", self.conn_handle)
         elif event == _IRQ_CENTRAL_DISCONNECT:                                                                          # Central disconnected.
             conn_handle, addr_type, addr = data
             self.conn_handle = None                                                                                     # Discard old handle.
@@ -284,22 +291,26 @@ class HumanInterfaceDevice(object):
             self.encrypted = False
             self.authenticated = False
             self.bonded = False
-            print("Central disconnected:", conn_handle)
+            if self.debug:
+                print("Central disconnected:", conn_handle)
         elif event == _IRQ_GATTS_WRITE:                                                                                 # Write operation from client.
             conn_handle, attr_handle = data
             value = self._ble.gatts_read(attr_handle)
             description, _val = self.characteristics.get(attr_handle, (None, None))
             if description is None:
-                print("Client initiated write on unknown handle:", attr_handle, "with value", value)
+                if self.debug:
+                    print("Client initiated write on unknown handle:", attr_handle, "with value", value)
                 return _GATTS_ERROR_ATTR_NOT_FOUND
             else:
                 self.characteristics[attr_handle] = (description, value)
-                print("Client initiated write on", description, "with value", value)
+                if self.debug:
+                    print("Client initiated write on", description, "with value", value)
                 return _GATTS_NO_ERROR
         elif event == _IRQ_GATTS_READ_REQUEST:                                                                          # Read request from client.
             conn_handle, attr_handle = data
             description, val = self.characteristics.get(attr_handle, (None, None))
-            print("Read request:", description if description else attr_handle, "with value" if val else "", val if val else "")
+            if self.debug:
+                print("Read request:", description if description else attr_handle, "with value" if val else "", val if val else "")
             if conn_handle != self.conn_handle:                                                                         # If different connection, return no permission.
                 return _GATTS_ERROR_READ_NOT_PERMITTED
             elif description == None:                                                                                   # If the handle is unknown, return invalid handle.
@@ -314,60 +325,73 @@ class HumanInterfaceDevice(object):
                 return _GATTS_NO_ERROR
         elif event == _IRQ_GATTS_INDICATE_DONE:                                                                         # A sent indication was done. (We don't use indications currently. If needed, define a callback function and override this function.)
             conn_handle, value_handle, status = data
-            print("Indicate done:", data)
+            if self.debug:
+                print("Indicate done:", data)
         elif event == _IRQ_MTU_EXCHANGED:                                                                               # MTU was exchanged, set it.
             conn_handle, mtu = data
             self._ble.config(mtu=mtu)
-            print("MTU exchanged:", mtu)
+            if self.debug:
+                print("MTU exchanged:", mtu)
         elif event == _IRQ_CONNECTION_UPDATE:                                                                           # Connection parameters were updated.
             self.conn_handle, conn_interval, conn_latency, supervision_timeout, status = data                           # The new parameters.
-            print("Connection update. Interval=", conn_interval, "latency=", conn_latency, "timeout=", supervision_timeout, "status=", status)
+            if self.debug:
+                print("Connection update. Interval=", conn_interval, "latency=", conn_latency, "timeout=", supervision_timeout, "status=", status)
             return None                                                                                                 # Return an empty packet.
         elif event == _IRQ_ENCRYPTION_UPDATE:                                                                           # Encryption was updated.
             conn_handle, self.encrypted, self.authenticated, self.bonded, self.key_size = data                          # Update the values.
-            print("Encryption update:", conn_handle, self.encrypted, self.authenticated, self.bonded, self.key_size)
+            if self.debug:
+                print("Encryption update:", conn_handle, self.encrypted, self.authenticated, self.bonded, self.key_size)
         elif event == _IRQ_PASSKEY_ACTION:                                                                              # Passkey actions: accept connection or show/enter passkey.
             conn_handle, action, passkey = data
-            print("Passkey action:", conn_handle, action, passkey)
+            if self.debug:
+                print("Passkey action:", conn_handle, action, passkey)
             if action == _PASSKEY_ACTION_NUMCMP:                                                                        # Do we accept this connection?
                 accept = False
                 if self.passkey_callback is not None:                                                                   # Is callback function set?
                     accept = self.passkey_callback()                                                                    # Call callback for input.
                 self._ble.gap_passkey(conn_handle, action, accept)
             elif action == _PASSKEY_ACTION_DISP:                                                                        # Show our passkey.
-                print("Displaying passkey")
+                if self.debug:
+                    print("Displaying passkey")
                 self._ble.gap_passkey(conn_handle, action, self.passkey)
             elif action == _PASSKEY_ACTION_INPUT:                                                                       # Enter passkey.
-                print("Prompting for passkey")
+                if self.debug:
+                    print("Prompting for passkey")
                 pk = None
                 if self.passkey_callback is not None:                                                                   # Is callback function set?
                     pk = self.passkey_callback()                                                                        # Call callback for input.
                 self._ble.gap_passkey(conn_handle, action, pk)
             else:
-                print("Unknown passkey action")
+                if self.debug:
+                    print("Unknown passkey action")
         elif event == _IRQ_SET_SECRET:                                                                                  # Set secret for bonding.
             sec_type, key, value = data
             if value is None:                                                                                           # If value is empty, and
                 if self.secrets.has_secret(sec_type, key):                                                              # If key is known then
                     self.secrets.remove_secret(sec_type, key)                                                           # Forget key
                     self.secrets.save_secrets()
-                    print("Removing secret:", bytes(key))
+                    if self.debug:
+                        print("Removing secret:", bytes(key))
                     return True
                 else:
-                    print("Secret not found:", bytes(key))
+                    if self.debug:
+                        print("Secret not found:", bytes(key))
                     return False
             else:
                 self.secrets.add_secret(sec_type, key, value)                                                           # Remember key/value
                 self.secrets.save_secrets()
-                print("Saving secret:", bytes(key), bytes(value))
+                if self.debug:
+                    print("Saving secret:", bytes(key), bytes(value))
             return True
         elif event == _IRQ_GET_SECRET:                                                                                  # Get secret for bonding
             sec_type, index, key = data
             value = self.secrets.get_secret(sec_type, index, key)
-            print("Returning secret:", bytes(value) if value else None, "for", "key" if key else "index", bytes(key) if key else index, "with type", sec_type)
+            if self.debug:
+                print("Returning secret:", bytes(value) if value else None, "for", "key" if key else "index", bytes(key) if key else index, "with type", sec_type)
             return value
         else:
-            print("Unhandled IRQ event:", event)
+            if self.debug:
+                print("Unhandled IRQ event:", event)
 
     # Start the service.
     # Must be overwritten by subclass, and called in
@@ -391,13 +415,15 @@ class HumanInterfaceDevice(object):
 
             (addr_type, addr) = self._ble.config('mac')                                                                 # Get our address type and mac address.
 
-            print("BLE on with", "random" if addr_type else "public", "mac address", addr)
+            if self.debug:
+                print("BLE on with", "random" if addr_type else "public", "mac address", addr)
 
     # After registering the DIS and BAS services, write their characteristic values.
     # Must be overwritten by subclass, and called in the overwritten function by using
     # super(Subclass, self).save_service_characteristics(handles).
     def save_service_characteristics(self, handles):
-        print("Writing service characteristics")
+        if self.debug:
+            print("Writing service characteristics")
 
         (h_mod, h_ser, h_fwr, h_hwr, h_swr, h_man, h_pnp) = handles[0]                                                  # Get handles to DIS service characteristics. These correspond directly to its definition in self.DIS. Position 0 because of the order of self.services.
         (self.h_bat, h_bfmt,) = handles[1]                                                                              # Get handles to BAS service characteristics. These correspond directly to its definition in self.BAS. Position 1 because of the order of self.services.
@@ -407,7 +433,8 @@ class HumanInterfaceDevice(object):
         def string_pack(in_str, nr_bytes):
             return struct.pack(str(nr_bytes)+"s", in_str.encode())
 
-        print("Saving device information service characteristics")
+        if self.debug:
+            print("Saving device information service characteristics")
         self.characteristics[h_mod] = ("Model number", string_pack(self.model_number, 24))
         self.characteristics[h_ser] = ("Serial number", string_pack(self.serial_number, 16))
         self.characteristics[h_fwr] = ("Firmware revision", string_pack(self.firmware_revision, 8))
@@ -416,11 +443,13 @@ class HumanInterfaceDevice(object):
         self.characteristics[h_man] = ("Manufacturer name", string_pack(self.manufacture_name, 36))
         self.characteristics[h_pnp] = ("PnP information", struct.pack(">BHHH", self.pnp_manufacturer_source, self.pnp_manufacturer_uuid, self.pnp_product_id, self.pnp_product_version))
 
-        print("Saving battery service characteristics")
+        if self.debug:
+            print("Saving battery service characteristics")
         self.characteristics[self.h_bat] = ("Battery level", struct.pack("<B", self.battery_level))
         self.characteristics[h_bfmt] = ("Battery format", b'\x04\x00\xad\x27\x01\x00\x00')
 
-        print("Saving device identification service characteristics")
+        if self.debug:
+            print("Saving device identification service characteristics")
         self.characteristics[h_sid] = ("Specification ID", b'0x0103')
         self.characteristics[h_vid] = ("Vendor ID", struct.pack(">H", self.pnp_manufacturer_uuid))
         self.characteristics[h_pid] = ("Product ID", struct.pack(">H", self.pnp_product_id))
@@ -441,11 +470,13 @@ class HumanInterfaceDevice(object):
             self._ble.active(0)
 
             self.set_state(HumanInterfaceDevice.DEVICE_STOPPED)
-            print("Server stopped")
+            if self.debug:
+                print("Server stopped")
 
     # Write service characteristics
     def write_service_characteristics(self):
-        print("Writing service characteristics")
+        if self.debug:
+            print("Writing service characteristics")
 
         for handle, (name, value) in self.characteristics.items():
             self._ble.gatts_write(handle, value)
@@ -529,7 +560,8 @@ class HumanInterfaceDevice(object):
             self.model_number = model_number
             self.serial_number = serial_number
         else:
-            print("Failed to set device information: device must be stopped.")
+            if self.debug:
+                print("Failed to set device information: device must be stopped.")
 
     # Set device revision. Variables must be Strings.
     def set_device_revision(self, firmware_revision="1", hardware_revision="1", software_revision="1"):
@@ -538,7 +570,8 @@ class HumanInterfaceDevice(object):
             self.hardware_revision = hardware_revision
             self.software_revision = software_revision
         else:
-            print("Failed to set device revision: device must be stopped.")
+            if self.debug:
+                print("Failed to set device revision: device must be stopped.")
 
     # Set device pnp information.
     # Must use the following format:
@@ -553,21 +586,24 @@ class HumanInterfaceDevice(object):
             self.pnp_product_id = pnp_product_id
             self.pnp_product_version = pnp_product_version
         else:
-            print("Failed to set pnp information: device must be stopped.")
+            if self.debug:
+                print("Failed to set pnp information: device must be stopped.")
 
     # Set whether to use Bluetooth bonding.
     def set_bonding(self, bond=True):
         if self.device_state == self.DEVICE_STOPPED:
             self.bond = bond
         else:
-            print("Failed to set bonding: device must be stopped.")
+            if self.debug:
+                print("Failed to set bonding: device must be stopped.")
 
     # Set whether to use LE secure pairing.
     def set_le_secure(self, le_secure=True):
         if self.device_state == self.DEVICE_STOPPED:
             self.le_secure = le_secure
         else:
-            print("Failed to set LE secure pairing: device must be stopped.")
+            if self.debug:
+                print("Failed to set LE secure pairing: device must be stopped.")
 
     # Set input/output capability of this device.
     # Determines the pairing procedure, e.g., accept connection/passkey entry/just works.
@@ -581,7 +617,8 @@ class HumanInterfaceDevice(object):
         if self.device_state == self.DEVICE_STOPPED:
             self.io_capability = io_capability
         else:
-            print("Failed to set IO capability: device must be stopped.")
+            if self.debug:
+                print("Failed to set IO capability: device must be stopped.")
 
     # Set the keystore class to use.
     # Make sure to remove device from client first.
@@ -589,7 +626,8 @@ class HumanInterfaceDevice(object):
         if self.device_state == self.DEVICE_STOPPED:
             self.secrets = keystore
         else:
-            print("Failed to set keystore: device must be stopped.")
+            if self.debug:
+                print("Failed to set keystore: device must be stopped.")
 
     # Removes saved keys from the keystore.
     # Make sure to remove device from client first.
@@ -597,7 +635,8 @@ class HumanInterfaceDevice(object):
         if self.device_state == self.DEVICE_STOPPED:
             self.secrets.clear_secrets()
         else:
-            print("Failed to remove keys: device must be stopped.")
+            if self.debug:
+                print("Failed to remove keys: device must be stopped.")
 
     # Set callback function for pairing events.
     # Depending on the I/O capability used, the callback function should return either a
@@ -613,7 +652,8 @@ class HumanInterfaceDevice(object):
     # Notifies the client by writing to the battery level handle.
     def notify_battery_level(self):
         if self.is_connected():
-            print("Notify battery level: ", self.battery_level)
+            if self.debug:
+                print("Notify battery level: ", self.battery_level)
             value = struct.pack("<B", self.battery_level)
             self.characteristics[self.h_bat] = ("Battery level", value)
             self._ble.gatts_notify(self.conn_handle, self.h_bat, value)
@@ -639,8 +679,8 @@ class Joystick(HumanInterfaceDevice):
     # Each element must be one of the keys of `AXIS_USAGE`, e.g. `("x", "y")` or `("x", "y", "z", "rz")`.
     # Defaults to `("x", "y")` for a standard 2-axis joystick. Flight simulators typically map
     # `z` to throttle and `rz` to rudder.
-    def __init__(self, name="Bluetooth Joystick", axes=("x", "y")):
-        super(Joystick, self).__init__(name)                                                                            # Set up the general HID services in super.
+    def __init__(self, name="Bluetooth Joystick", axes=("x", "y"), debug=False):
+        super(Joystick, self).__init__(name, debug=debug)                                                                # Set up the general HID services in super.
         self.device_appearance = 963                                                                                    # Overwrite the device appearance ID, 963 = joystick.
 
         for axis in axes:
@@ -648,6 +688,7 @@ class Joystick(HumanInterfaceDevice):
                 raise ValueError("Unsupported axis: " + axis)
 
         self.axes = axes                                                                                                 # The exposed axes, in HID report order.
+        self._report_fmt = "b" * len(self.axes) + "B"                                                                   # Precomputed struct format for the axis report.
 
         # Define the initial joystick state. Axes not exposed in the HID report are simply not packed into the report.
         self.x  = 0 # Primary left/right - roll
@@ -716,12 +757,14 @@ class Joystick(HumanInterfaceDevice):
     def start(self):
         super(Joystick, self).start()                                                                                   # Start super to register DIS and BAS services.
 
-        print("Registering services")
+        if self.debug:
+            print("Registering services")
         handles = self._ble.gatts_register_services(self.services)                                                      # Register services and get read/write handles for all services.
         self.save_service_characteristics(handles)                                                                      # Save the values for the characteristics.
         self.write_service_characteristics()                                                                            # Write the values for the characteristics.
-        self.adv = Advertiser(self._ble, [UUID(0x1812)], self.device_appearance, self.device_name)                      # Create an Advertiser. Only advertise the top level service, i.e., the HIDS.
-        print("Server started")
+        self.adv = Advertiser(self._ble, [UUID(0x1812)], self.device_appearance, self.device_name, self.debug)           # Create an Advertiser. Only advertise the top level service, i.e., the HIDS.
+        if self.debug:
+            print("Server started")
 
     # Overwrite super to save HID specific characteristics.
     def save_service_characteristics(self, handles):
@@ -730,9 +773,10 @@ class Joystick(HumanInterfaceDevice):
         (h_info, h_hid, h_ctrl, self.h_rep, h_d1, h_proto) = handles[3]                                                 # Get the handles for the HIDS characteristics. These correspond directly to self.HIDS. Position 3 because of the order of self.services.
 
         b = self.button1 + self.button2 * 2 + self.button3 * 4 + self.button4 * 8 + self.button5 * 16 + self.button6 * 32 + self.button7 * 64 + self.button8 * 128
-        state = struct.pack("b" * len(self.axes) + "B", *[getattr(self, axis) for axis in self.axes], b)                # Pack the initial joystick state as described by the input report.
+        state = struct.pack(self._report_fmt, *[getattr(self, axis) for axis in self.axes], b)                           # Pack the initial joystick state as described by the input report.
 
-        print("Saving HID service characteristics")
+        if self.debug:
+            print("Saving HID service characteristics")
         # Save service characteristics
         self.characteristics[h_info] = ("HID information", b"\x01\x01\x00\x00")                                         # HID info: ver=1.1, country=0, flags=000000cw with c=normally connectable w=wake up signal
         self.characteristics[h_hid] = ("HID input report map", bytes(self.HID_INPUT_REPORT))                            # HID input report map.
@@ -745,10 +789,11 @@ class Joystick(HumanInterfaceDevice):
     def notify_hid_report(self):
         if self.is_connected():
             b = self.button1 + self.button2 * 2 + self.button3 * 4 + self.button4 * 8 + self.button5 * 16 + self.button6 * 32 + self.button7 * 64 + self.button8 * 128
-            state = struct.pack("b" * len(self.axes) + "B", *[getattr(self, axis) for axis in self.axes], b)            # Pack the joystick state as described by the input report.
+            state = struct.pack(self._report_fmt, *[getattr(self, axis) for axis in self.axes], b)                       # Pack the joystick state as described by the input report.
             self.characteristics[self.h_rep] = ("HID report", state)
             self._ble.gatts_notify(self.conn_handle, self.h_rep, state)                                                 # Notify client by writing to the report handle.
-            print("Notify with report: ", struct.unpack("b" * len(self.axes) + "B", state))
+            if self.debug:
+                print("Notify with report: ", struct.unpack(self._report_fmt, state))
 
     # Set the joystick axes values.
     # Axes not exposed in the HID report (i.e. not passed to __init__) are stored but not sent to the client. Values are clamped to -127..127.
@@ -773,8 +818,8 @@ class Joystick(HumanInterfaceDevice):
 
 # Class that represents the Mouse service.
 class Mouse(HumanInterfaceDevice):
-    def __init__(self, name="Bluetooth Mouse"):
-        super(Mouse, self).__init__(name)                                                                               # Set up the general HID services in super.
+    def __init__(self, name="Bluetooth Mouse", debug=False):
+        super(Mouse, self).__init__(name, debug=debug)                                                                   # Set up the general HID services in super.
         self.device_appearance = 962                                                                                    # Device appearance ID, 962 = mouse.
 
         self.HIDS = (                                                                                                   # Service description: describes the service and how we communicate.
@@ -838,13 +883,15 @@ class Mouse(HumanInterfaceDevice):
     def start(self):
         super(Mouse, self).start()                                                                                      # Call super to register DIS and BAS services.
 
-        print("Registering services")
+        if self.debug:
+            print("Registering services")
         handles = self._ble.gatts_register_services(self.services)                                                      # Register services and get read/write handles for all services.
         self.save_service_characteristics(handles)                                                                      # Save the values for the characteristics.
         self.write_service_characteristics()                                                                            # Write the values for the characteristics.
-        self.adv = Advertiser(self._ble, [UUID(0x1812)], self.device_appearance, self.device_name)                      # Create an Advertiser. Only advertise the top level service, i.e., the HIDS.
+        self.adv = Advertiser(self._ble, [UUID(0x1812)], self.device_appearance, self.device_name, self.debug)           # Create an Advertiser. Only advertise the top level service, i.e., the HIDS.
 
-        print("Server started")
+        if self.debug:
+            print("Server started")
 
     # Overwrite super to save HID specific characteristics.
     def save_service_characteristics(self, handles):
@@ -855,7 +902,8 @@ class Mouse(HumanInterfaceDevice):
         b = self.button1 + self.button2 * 2 + self.button3 * 4
         state = struct.pack("Bbbb", b, self.x, self.y, self.w)                                                          # Pack the initial mouse state as described by the input report.
 
-        print("Saving HID service characteristics")
+        if self.debug:
+            print("Saving HID service characteristics")
         self.characteristics[h_info] = ("HID information", b"\x01\x01\x00\x00")                                         # HID info: ver=1.1, country=0, flags=000000cw with c=normally connectable w=wake up signal
         self.characteristics[h_hid] = ("HID input report map", bytes(self.HID_INPUT_REPORT))                            # HID input report map.
         self.characteristics[h_ctrl] = ("HID control point", b"\x00")                                                   # HID control point.
@@ -870,7 +918,8 @@ class Mouse(HumanInterfaceDevice):
             state = struct.pack("Bbbb", b, self.x, self.y, self.w)                                                      # Pack the mouse state as described by the input report.
             self.characteristics[self.h_rep] = ("HID report", state)
             self._ble.gatts_notify(self.conn_handle, self.h_rep, state)                                                 # Notify client by writing to the report handle.
-            print("Notify with report: ", struct.unpack("Bbbb", state))
+            if self.debug:
+                print("Notify with report: ", struct.unpack("Bbbb", state))
 
     # Set the mouse axes values.
     def set_axes(self, x=0, y=0):
@@ -904,8 +953,8 @@ class Mouse(HumanInterfaceDevice):
 
 # Class that represents the Keyboard service.
 class Keyboard(HumanInterfaceDevice):
-    def __init__(self, name="Bluetooth Keyboard"):
-        super(Keyboard, self).__init__(name)                                                                            # Set up the general HID services in super.
+    def __init__(self, name="Bluetooth Keyboard", debug=False):
+        super(Keyboard, self).__init__(name, debug=debug)                                                                # Set up the general HID services in super.
         self.device_appearance = 961                                                                                    # Device appearance ID, 961 = keyboard.
 
         self.HIDS = (                                                                                                   # Service description: describes the service and how we communicate.
@@ -976,7 +1025,8 @@ class Keyboard(HumanInterfaceDevice):
         if event == _IRQ_GATTS_WRITE:                                                                                   # If a client has written to a characteristic or descriptor.
             conn_handle, attr_handle = data                                                                             # Get the handle to the characteristic that was written.
             if attr_handle == self.h_repout:
-                print("Keyboard changed by client")
+                if self.debug:
+                    print("Keyboard changed by client")
                 report = self._ble.gatts_read(attr_handle)                                                              # Read the report.
                 bytes = struct.unpack("B", report)                                                                      # Unpack the report.
                 if self.kb_callback is not None:                                                                        # Call the callback function.
@@ -989,12 +1039,14 @@ class Keyboard(HumanInterfaceDevice):
     def start(self):
         super(Keyboard, self).start()                                                                                   # Call super to register DIS and BAS services.
 
-        print("Registering services")
+        if self.debug:
+            print("Registering services")
         handles = self._ble.gatts_register_services(self.services)                                                      # Register services and get read/write handles for all services.
         self.save_service_characteristics(handles)                                                                      # Save the values for the characteristics.
         self.write_service_characteristics()                                                                            # Write the values for the characteristics.
-        self.adv = Advertiser(self._ble, [UUID(0x1812)], self.device_appearance, self.device_name)                      # Create an Advertiser. Only advertise the top level service, i.e., the HIDS.
-        print("Server started")
+        self.adv = Advertiser(self._ble, [UUID(0x1812)], self.device_appearance, self.device_name, self.debug)           # Create an Advertiser. Only advertise the top level service, i.e., the HIDS.
+        if self.debug:
+            print("Server started")
 
     # Overwrite super to save HID specific characteristics.
     def save_service_characteristics(self, handles):
@@ -1004,7 +1056,8 @@ class Keyboard(HumanInterfaceDevice):
 
         state = struct.pack("8B", self.modifiers, 0, self.keypresses[0], self.keypresses[1], self.keypresses[2], self.keypresses[3], self.keypresses[4], self.keypresses[5])
 
-        print("Saving HID service characteristics")
+        if self.debug:
+            print("Saving HID service characteristics")
         self.characteristics[h_info] = ("HID information", b"\x01\x01\x00\x00")                                         # HID info: ver=1.1, country=0, flags=000000cw with c=normally connectable w=wake up signal
         self.characteristics[h_hid] = ("HID input report map", bytes(self.HID_INPUT_REPORT))                            # HID input report map.
         self.characteristics[h_ctrl] = ("HID control point", b"\x00")                                                   # HID control point.
@@ -1021,7 +1074,8 @@ class Keyboard(HumanInterfaceDevice):
             state = struct.pack("8B", self.modifiers, 0, self.keypresses[0], self.keypresses[1], self.keypresses[2], self.keypresses[3], self.keypresses[4], self.keypresses[5])
             self.characteristics[self.h_rep] = ("HID input report", state)
             self._ble.gatts_notify(self.conn_handle, self.h_rep, state)                                                 # Notify client by writing to the report handle.
-            print("Notify with report: ", struct.unpack("8B", state))
+            if self.debug:
+                print("Notify with report: ", struct.unpack("8B", state))
 
     # Set the modifier bits, notify to send the modifiers to client.
     def set_modifiers(self, right_gui=0, right_alt=0, right_shift=0, right_control=0, left_gui=0, left_alt=0, left_shift=0, left_control=0):
