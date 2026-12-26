@@ -1,2 +1,2 @@
 *.mpy
-
+__pycache__/*
