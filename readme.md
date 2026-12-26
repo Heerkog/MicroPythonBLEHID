@@ -42,7 +42,6 @@
 
 <!-- ABOUT THE PROJECT -->
 ## About The Project
-thjapmannz changes: changed from 2-axis joystick to 4-axis, to allow use with flightsim games. 
 
 This library offers implementations of Human Interface Devices (HID) over Bluetooth Low Energy (BLE) GATT for MicroPython.
 The library has been tested using an ESP32 development board ([TinyPICO](https://unexpectedmaker.com/)) as the peripheral and Windows 10 as the central.
@@ -175,11 +174,11 @@ The library consists of five classes with the following functions:
   * `notify_hid_report()` (Function for subclasses to override)
 
 * `Joystick` (Subclass of `HumanInterfaceDevice`, implements joystick service)
-  * `__init__(name)` (Initialize the joystick)
+  * `__init__(name, axes)` (Initialize the joystick. `axes` is a tuple selecting the axes exposed in the HID report, in report order, from `("x", "y", "z", "rx", "ry", "rz")`. Defaults to `("x", "y")`. Flight simulators typically map `z` to throttle and `rz` to rudder, e.g. `Joystick(name, axes=("x", "y", "z", "rz"))` for a 4-axis flight stick)
   * `start()` (Starts the HID service using joystick characteristics. Calls `HumanInterfaceDevice.start()`)
   * `write_service_characteristics(handles)` (Writes the joystick HID service characteristics. Calls `HumanInterfaceDevice.write_service_characteristics(handles)`)
   * `notify_hid_report()` (Notifies the client of the internal HID joystick status)
-  * `set_axes(x, y)` (Sets the joystick axes internally)
+  * `set_axes(x, y, z, rz)` (Sets the joystick axes internally. Values are clamped to -127..127. Axes not exposed in the HID report are ignored)
   * `set_buttons(b1, b2, b3, b4, b5, b6, b7, b8)` (Sets the joystick buttons internally)
 
 * `Mouse` (Subclass of `HumanInterfaceDevice`, implements mouse service)
